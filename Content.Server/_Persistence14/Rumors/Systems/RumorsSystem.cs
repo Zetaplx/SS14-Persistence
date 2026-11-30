@@ -1329,8 +1329,6 @@ public sealed partial class RumorsSystem : EntitySystem
                     EnsureComp<RumorAnomalyStabilizeTargetComponent>(child);
                     rumor.Targets.Add(_pid.EnsureId(child));
                 }
-
-
             }
         }
         _mapSystem.DeleteMap(salvMapXform.MapID);
