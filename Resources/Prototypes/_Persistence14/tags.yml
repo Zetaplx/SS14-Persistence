@@ -67,6 +67,9 @@
 - type: Tag
   id: MedFultonable # Marks items which can be fultoned by the Medical Fulton
 
+- type: Tag
+  id: MedipenEmtpy # Identifies an empty medipen that can be filled in a Chem Master
+
 ## N ##
 
 ## O ##
