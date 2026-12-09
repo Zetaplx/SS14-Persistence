@@ -24,13 +24,18 @@
         - MachineLayer
   - type: Transform
     anchored: true
-    noRot: true
+    noRot: false
   - type: Sprite
     sprite: Structures/Power/Generation/Singularity/collector.rsi
     snapCardinals: true
+    granularLayersRendering: true
     layers:
       - state: ca_off
         map: ["enum.RadiationCollectorVisualLayers.Main"]
+      - sprite: Structures/Piping/Atmospherics/thermomachine.rsi
+        state: pipe
+        map: ["enum.PipeVisualLayers.Pipe"]
+        renderingStrategy: Default
   - type: Appearance
   - type: GenericVisualizer
     visuals:
@@ -51,6 +56,11 @@
       input:
         !type:CableDeviceNode
         nodeGroupID: HVPower
+      collector: # Added for PS14
+        !type:PipeNode
+        nodeGroupID: Pipe
+        pipeDirection: South
+        volume: 1
   - type: PowerMonitoringDevice
     group: Generator
     loadNode: input
@@ -66,10 +76,14 @@
       - reactantPrototype: Tritium
         powerGenerationEfficiency: 0.50
         reactantBreakdownRate: 0.0001
+      - reactantPrototype: Frezon
+        powerGenerationEfficiency: 0.15
+        reactantBreakdownRate: 0.00003
   - type: RadiationReceiver
   - type: PowerSupplier
   - type: Anchorable
   - type: Rotatable
+    rotateWhilePulling: false
   - type: Pullable
   - type: GuideHelp
     guides:
@@ -99,6 +113,16 @@
   - type: Upgradeable
     upgrades:
       RadiationCollectorPowerShadow : 0
+  - type: PipeRestrictOverlap
+  - type: AtmosPipeLayers
+    spriteLayersRsiPaths:
+      enum.PipeVisualLayers.Pipe:
+        Primary: Structures/Piping/Atmospherics/thermomachine.rsi
+        Secondary: Structures/Piping/Atmospherics/thermomachine_alt1.rsi
+        Tertiary: Structures/Piping/Atmospherics/thermomachine_alt2.rsi
+  - type: AtmosPipeColor
+  - type: AtmosDevice
+    
 
 - type: entity
   id: RadiationCollectorNoTank

@@ -1,4 +1,7 @@
 using Content.Server.Atmos.EntitySystems;
+using Content.Server.NodeContainer.EntitySystems;
+using Content.Server.NodeContainer.NodeGroups;
+using Content.Server.NodeContainer.Nodes;
 using Content.Server.Popups;
 using Content.Server.Power.Components;
 using Content.Server.Power.EntitySystems;
@@ -7,6 +10,7 @@ using Content.Shared.Atmos;
 using Content.Shared.Atmos.Components;
 using Content.Shared.Examine;
 using Content.Shared.Interaction;
+using Content.Shared.NodeContainer.NodeGroups;
 using Content.Shared.Radiation.Events;
 using Content.Shared.Singularity.Components;
 using Content.Shared.Timing;
@@ -24,6 +28,9 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
     [Dependency] private SharedAppearanceSystem _appearance = default!;
     [Dependency] private SharedContainerSystem _containerSystem = default!;
     [Dependency] private UseDelaySystem _useDelay = default!;
+    [Dependency] private NodeGroupSystem _nodeGroups = default!;
+    [Dependency] private AtmosphereSystem _atmos = default!;
+    [Dependency] private NodeContainerSystem _nodeContainer = default!;
 
     private const string GasTankContainer = "gas_tank";
 
@@ -77,6 +84,23 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
 
     private void OnTankChanged(EntityUid uid, RadiationCollectorComponent component, ContainerModifiedMessage args)
     {
+        if (args.Container.ID != GasTankContainer)
+            return;
+
+        if (_nodeContainer.TryGetNode(uid, component.TankPipeNode, out PipeNode? collectorNode) &&
+            TryComp<GasTankComponent>(args.Entity, out var tank))
+        {
+            switch (args)
+            {
+                case EntInsertedIntoContainerMessage:
+                    OnInsertTank((uid, component), tank, collectorNode);
+                    break;
+                case EntRemovedFromContainerMessage:
+                    OnRemoveTank((uid, component), tank, collectorNode);
+                    break;
+            }
+        }
+
         TryGetLoadedGasTank(uid, out var gasTank);
         UpdateTankAppearance(uid, component, gasTank);
     }
@@ -97,14 +121,14 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
         if (!component.Enabled || component.RadiationReactiveGases == null)
             return;
 
-        if (!TryGetLoadedGasTank(uid, out var gasTankComponent))
+        if (!TryGetGasMixture(uid, component, out var mixture))
             return;
 
         var charge = 0f;
 
         foreach (var gas in component.RadiationReactiveGases)
         {
-            float reactantMol = gasTankComponent.Air.GetMoles(gas.ReactantPrototype);
+            float reactantMol = mixture.GetMoles(gas.ReactantPrototype);
             float delta = args.TotalRads * reactantMol * gas.ReactantBreakdownRate;
 
             // We need to offset the huge power gains possible when using very cold gases
@@ -112,17 +136,17 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
             // Hence power output is modified using the Michaelis-Menten equation,
             // it will heavily penalise the power output of low temperature reactions:
             // 300K = 100% power output, 73K = 49% power output, 1K = 1% power output
-            float temperatureMod = 1.5f * gasTankComponent.Air.Temperature / (150f + gasTankComponent.Air.Temperature);
+            float temperatureMod = 1.5f * mixture.Temperature / (150f + mixture.Temperature);
             charge += args.TotalRads * reactantMol * component.ChargeModifier * gas.PowerGenerationEfficiency * temperatureMod;
 
             if (delta > 0)
             {
-                gasTankComponent.Air.AdjustMoles(gas.ReactantPrototype, -Math.Min(delta, reactantMol));
+                mixture.AdjustMoles(gas.ReactantPrototype, -Math.Min(delta, reactantMol));
             }
 
             if (gas.Byproduct != null)
             {
-                gasTankComponent.Air.AdjustMoles((int)gas.Byproduct, delta * gas.MolarRatio);
+                mixture.AdjustMoles((int)gas.Byproduct, delta * gas.MolarRatio);
             }
         }
 
@@ -134,7 +158,7 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
         }
 
         // Update appearance
-        UpdatePressureIndicatorAppearance(uid, component, gasTankComponent);
+        UpdatePressureIndicatorAppearance(uid, component, mixture);
     }
 
     private void PostSync(NetworkBatteryPostSync ev)
@@ -176,6 +200,13 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
 
     private void OnAnalyzed(EntityUid uid, RadiationCollectorComponent component, GasAnalyzerScanEvent args)
     {
+        // Leave the scan unset so the analyzer reads the pipe node through its normal fallback.
+        if (_nodeContainer.TryGetNode(uid, component.TankPipeNode, out PipeNode? port) &&
+            port.NodeGroup is IPipeNet { Air.Volume: > 0f })
+        {
+            return;
+        }
+
         if (!TryGetLoadedGasTank(uid, out var gasTankComponent))
             return;
 
@@ -218,19 +249,19 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
         _appearance.SetData(uid, RadiationCollectorVisuals.VisualState, state, appearance);
     }
 
-    private void UpdatePressureIndicatorAppearance(EntityUid uid, RadiationCollectorComponent component, GasTankComponent? gasTank = null, AppearanceComponent? appearance = null)
+    private void UpdatePressureIndicatorAppearance(EntityUid uid, RadiationCollectorComponent component, GasMixture? mixture = null, AppearanceComponent? appearance = null)
     {
         if (!Resolve(uid, ref appearance, false))
             return;
 
         // gas canisters can fill tanks up to 10 atm, so we set the warning level thresholds 1/3 and 2/3 of that
-        if (gasTank == null || gasTank.Air.Pressure < 10)
+        if (mixture == null || mixture.Pressure < 10)
             _appearance.SetData(uid, RadiationCollectorVisuals.PressureState, 0, appearance);
 
-        else if (gasTank.Air.Pressure < 3.33f * Atmospherics.OneAtmosphere)
+        else if (mixture.Pressure < 3.33f * Atmospherics.OneAtmosphere)
             _appearance.SetData(uid, RadiationCollectorVisuals.PressureState, 1, appearance);
 
-        else if (gasTank.Air.Pressure < 6.66f * Atmospherics.OneAtmosphere)
+        else if (mixture.Pressure < 6.66f * Atmospherics.OneAtmosphere)
             _appearance.SetData(uid, RadiationCollectorVisuals.PressureState, 2, appearance);
 
         else
@@ -244,6 +275,38 @@ public sealed partial class RadiationCollectorSystem : EntitySystem
 
         _appearance.SetData(uid, RadiationCollectorVisuals.TankInserted, gasTank != null, appearance);
 
-        UpdatePressureIndicatorAppearance(uid, component, gasTank, appearance);
+        UpdatePressureIndicatorAppearance(uid, component, gasTank?.Air, appearance);
+    }
+
+    private bool TryGetGasMixture(EntityUid uid, RadiationCollectorComponent component, out GasMixture mixture)
+    {
+        mixture = default!;
+        if (!_nodeContainer.TryGetNode(uid, component.TankPipeNode, out PipeNode? tankNode) ||
+            tankNode.NodeGroup is not IPipeNet tankNet)
+            return false;
+
+        mixture = tankNet.Air;
+        return true;
+    }
+
+    /// <summary>
+    /// Tank deposits all air into the pipe network when inserted.
+    /// </summary>
+    private void OnInsertTank(Entity<RadiationCollectorComponent> collector, GasTankComponent tank, PipeNode node)
+    {
+        _atmos.Merge(node.Air, tank.Air);
+        tank.Air.Clear();
+    }
+
+    /// <summary>
+    /// When removed, the tank leaves with all the air that it would have inside the container.
+    /// </summary>
+    private void OnRemoveTank(Entity<RadiationCollectorComponent> collector, GasTankComponent tank, PipeNode node)
+    {
+        var tankVolume = tank.Air.Volume;
+        var fraction = tankVolume / (node.Air.Volume + tankVolume);
+        var withdrawn = node.Air.RemoveRatio(fraction);
+        withdrawn.Volume = tankVolume;
+        tank.Air = withdrawn;
     }
 }

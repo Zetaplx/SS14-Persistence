@@ -40,6 +40,12 @@ public sealed partial class RadiationCollectorComponent : Component
     [DataField]
     [ViewVariables(VVAccess.ReadWrite)]
     public List<RadiationReactiveGas>? RadiationReactiveGases;
+
+    /// <summary>
+    /// The ID for the pipe node the gas tank should deposit its gas to.
+    /// </summary>
+    [DataField]
+    public string TankPipeNode = "collector";
 }
 
 /// <summary>
